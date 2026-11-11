@@ -197,6 +197,24 @@ test('a response cannot widen a cookie to a public suffix and reach other sites'
   assert.equal(cookieHeaderFor(next, 'https://evil.example/'), 'sid=x');
 });
 
+test('a cookie a response sets goes back to that host only, never a subdomain', () => {
+  // A cookie with no Domain is host-only in every browser (RFC 6265 5.4).
+  // Suffix matching it would hand example.com's session to any host under it,
+  // including a user-content or attacker-controlled subdomain.
+  const jar = { expiresAt: new Date(Date.now() + 3_600_000).toISOString(), cookies: [] };
+  const next = storeFromResponse(jar, 'https://example.com/login', ['sid=secret; Path=/']);
+  assert.equal(cookieHeaderFor(next, 'https://example.com/'), 'sid=secret');
+  assert.equal(cookieHeaderFor(next, 'https://evil.example.com/'), undefined);
+  assert.equal(withheldForScheme(next, 'http://evil.example.com/'), false);
+});
+
+test('a response refreshing a seeded cookie keeps its --domain reach', () => {
+  const jar = jarFromCookieHeader('sid=old', 'example.com');
+  const next = storeFromResponse(jar, 'https://example.com/', ['sid=new; Path=/']);
+  assert.equal(next.cookies.length, 1);
+  assert.equal(cookieHeaderFor(next, 'https://api.example.com/'), 'sid=new');
+});
+
 test('storeFromResponse replaces cookies with the same name and domain', () => {
   const jar = {
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
