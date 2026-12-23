@@ -257,6 +257,44 @@ test('a single match is read, not pointed at', () => {
   assert.ok(out.includes('## [8] About'), 'and with the heading that gives it context');
 });
 
+// A heading, a code block over the budget of a read, and a short note under it
+// that has no number of its own.
+const longCode = () => {
+  const code = Array.from({ length: 600 }, (_, i) => `option_${i} = "value ${i}"`).join('\n');
+  const html = `<html><body><main><h1>Manual</h1><h2>Config</h2>
+    <pre><code>${code}</code></pre>
+    <p>Set the retries flag to three.</p></main></body></html>`;
+  saveSession('code', sessionFromPage(distill(html, 'https://example.test/manual'), null, { cursor: null }));
+  return loadSession('code').blocks.find((b) => b.text.startsWith('option_0')).n;
+};
+
+test('read prints the block it was asked for even when the run-up fills the budget', () => {
+  const n = longCode();
+  const out = read(n, { session: 'code', budget: 500 });
+  assert.ok(out.startsWith(`[${n}] option_0`), `the block is missing:\n${out.slice(0, 200)}`);
+  assert.ok(!out.includes(`oc read ${n}'`), 'it must not send the agent back to the same number');
+  // Two lines of run-up that leave no room for the block they lead into.
+  saveSession('run-up', {
+    url: 'https://example.test/run-up',
+    blocks: [1, 2, 3].map((n) => ({ n, type: 'text', text: `${n} `.repeat(150) })),
+    cursor: null,
+  });
+  assert.ok(read(3, { session: 'run-up', budget: 100 }).includes('[3] 3 3'));
+  // The nearer line stays when it fits.
+  const near = read(3, { session: 'run-up', budget: 170 });
+  assert.ok(near.startsWith('[2] 2 2') && near.includes('[3] 3 3'), near);
+});
+
+test('a single match past the cut of its region is still shown', () => {
+  longCode();
+  const below = find('retries flag', { session: 'code' });
+  assert.match(below, /^1 match for "retries flag"/);
+  assert.ok(below.includes('Set the retries flag to three.'), below.slice(0, 200));
+  const deep = find('option_590', { session: 'code' });
+  assert.ok(deep.includes('option_590 = "value 590"'), deep.slice(0, 200));
+  assert.ok(deep.length < 500, 'a match deep in a long block is a snippet, not the block');
+});
+
 test('a phrase that matches nothing falls back to the words, and says so', () => {
   open();
   const out = find('dog quick');
