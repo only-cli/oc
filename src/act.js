@@ -105,6 +105,12 @@ export function activate(n, { session = DEFAULT_SESSION } = {}) {
 const LEAD = 2;
 const TRAIL = 6;
 
+// What a block costs printed whole, the newline included.
+const lineCost = (block) => {
+  const line = formatBlock(block, { full: true });
+  return line ? estimateTokens(line) + 1 : 0;
+};
+
 /**
  * Full text of one region of the current page: the block at [n], the couple of
  * blocks that lead into it, and either the rest of its section when [n] is a
@@ -137,6 +143,11 @@ export function read(n, { session = DEFAULT_SESSION, budget = 2000 } = {}) {
       break;
     }
   }
+  // The run-up is a courtesy, the block at [n] is the answer. When the budget
+  // cannot hold both the run-up goes, or a long code block under a heading
+  // printed the heading alone and "continue with" the same [n], for ever.
+  let need = blocks.slice(start, at + 1).reduce((sum, b) => sum + lineCost(b), 0);
+  while (start < at && need > budget) need -= lineCost(blocks[start++]);
   // A heading owns everything down to the next heading of its level or above;
   // anything else runs to the next heading of any level.
   const stopLevel = blocks[start].type === 'heading' ? (blocks[start].level ?? 2) : 6;
@@ -252,12 +263,18 @@ export function find(query, { session = DEFAULT_SESSION, budget = 500 } = {}) {
   // the example it names was in the block after it.
   if (hits.length === 1 && hits[0].n != null) {
     const only = hits[0];
-    const follow = only.href ? 'do <n> | ' : '';
-    return [
-      `1 match for "${query}"${separately}, region [${only.n}]`,
-      read(only.n, { session, budget: budget * FINISH }),
-      `actions: ${follow}find <query> | read <n> | next | raw`,
-    ].join('\n');
+    const region = read(only.n, { session, budget: budget * FINISH });
+    // The region opens at a number and can be cut before the match: a short
+    // block sits below the number it borrowed, and a long one can hold the
+    // match past the cut. The list below prints the match itself then.
+    if (region.includes(only.window)) {
+      const follow = only.href ? 'do <n> | ' : '';
+      return [
+        `1 match for "${query}"${separately}, region [${only.n}]`,
+        region,
+        `actions: ${follow}find <query> | read <n> | next | raw`,
+      ].join('\n');
+    }
   }
 
   const lines = [`${hits.length} ${hits.length === 1 ? 'match' : 'matches'} for "${query}"${separately}`];
@@ -319,9 +336,9 @@ function search(blocks, terms) {
     // One line per match is the promise the list makes, and a code block is the
     // one kind of block that carries lines of its own. They survive where they
     // are read rather than indexed: the whole-match mode above, and `read`.
-    const window = block.text.slice(start, end).replace(/\n/g, ' ');
-    const snippet = `${start > 0 ? '... ' : ''}${window}${end < block.text.length ? ' ...' : ''}`;
-    out.push({ n, type: block.type, snippet, text: block.text, href: block.href });
+    const window = block.text.slice(start, end);
+    const snippet = `${start > 0 ? '... ' : ''}${window.replace(/\n/g, ' ')}${end < block.text.length ? ' ...' : ''}`;
+    out.push({ n, type: block.type, window, snippet, text: block.text, href: block.href });
   }
   return out;
 }
