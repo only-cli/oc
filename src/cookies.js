@@ -140,6 +140,7 @@ function assertValidCookie(name, value) {
  * @property {string} path
  * @property {boolean} [secure]
  * @property {boolean} [httpOnly]
+ * @property {boolean} [hostOnly] - sent to its exact host only, never a subdomain
  * @property {string} [expires] - ISO timestamp
  */
 
@@ -316,12 +317,15 @@ export function _resetPurgeGuard() {
 }
 
 /**
- * RFC 6265 domain matching (host-only and domain cookies).
+ * RFC 6265 domain matching (host-only and domain cookies). A host-only cookie
+ * goes back to the host that set it and nowhere else; only a seeded cookie,
+ * scoped by --domain, reaches the subdomains under it.
  * @param {Cookie} cookie
  * @param {string} host
  */
 function domainMatches(cookie, host) {
   const d = cookie.domain.toLowerCase().replace(/^\./, '');
+  if (cookie.hostOnly) return host === d;
   return host === d || host.endsWith(`.${d}`);
 }
 
@@ -469,6 +473,10 @@ export function parseSetCookie(header, requestUrl) {
     name,
     value,
     domain: url.hostname.toLowerCase(),
+    // Without this the suffix match in domainMatches hands a cookie set by
+    // example.com to every *.example.com the session later fetches, which no
+    // browser does (RFC 6265 5.4, step 1).
+    hostOnly: true,
     path: '/',
     // A cookie learned over https is pinned secure whether or not the response
     // said so, so a later hop to http - a redirect, or a link the agent
@@ -568,6 +576,9 @@ export function storeFromResponse(jar, url, setCookieHeaders) {
     // A refresh keeps the slot it already had. RFC 6265 carries the original
     // creation time onto the new value, and jar order is what stands in for
     // that when cookieHeaderFor breaks a tie between equal-length paths.
+    // Refreshing a seeded cookie keeps the reach the user gave it with
+    // --domain, or a login renewed on example.com would stop at api.example.com.
+    if (at >= 0 && !cookies[at].hostOnly) delete parsed.hostOnly;
     if (at >= 0) cookies[at] = parsed;
     else cookies.push(parsed);
   }
